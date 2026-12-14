@@ -17,6 +17,8 @@ import { Colors } from '../../constants/colors';
 import { MOCK_COURTS } from '../../data/courts';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { getOwnerById } from '../../data/owners';
+import { courtLink, shareLink } from '../../lib/share';
 
 const { width } = Dimensions.get('window');
 
@@ -36,11 +38,26 @@ export default function CourtDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [currentImage, setCurrentImage] = useState(0);
   const [liked, setLiked] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
   const court = MOCK_COURTS.find(c => c.id === id);
   if (!court) return null;
 
   const sportColor = SPORT_COLORS[court.sport];
+  const owner = getOwnerById(court.ownerId);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else if (owner) router.replace({ pathname: '/c/[slug]', params: { slug: owner.slug } });
+    else router.replace('/');
+  };
+
+  const onShare = async () => {
+    const res = await shareLink(courtLink(court.id), court.name, `Reservá ${court.name} en CanchaGo:`);
+    if (res === 'copied') setToast('Enlace copiado');
+    else if (res === 'failed') setToast('No se pudo compartir');
+    if (res !== 'shared') setTimeout(() => setToast(null), 2000);
+  };
 
   return (
     <View style={styles.container}>
@@ -56,14 +73,14 @@ export default function CourtDetailScreen() {
 
           {/* Nav */}
           <SafeAreaView style={styles.imageNav}>
-            <TouchableOpacity style={styles.navBtn} onPress={() => router.back()}>
+            <TouchableOpacity style={styles.navBtn} onPress={goBack}>
               <ArrowLeft size={22} color={Colors.white} />
             </TouchableOpacity>
             <View style={styles.navRight}>
               <TouchableOpacity style={styles.navBtn} onPress={() => setLiked(!liked)}>
                 <Heart size={22} color={liked ? '#EF4444' : Colors.white} fill={liked ? '#EF4444' : 'none'} />
               </TouchableOpacity>
-              <TouchableOpacity style={styles.navBtn}>
+              <TouchableOpacity style={styles.navBtn} onPress={onShare} accessibilityLabel="Compartir cancha">
                 <Share2 size={22} color={Colors.white} />
               </TouchableOpacity>
             </View>
@@ -154,18 +171,29 @@ export default function CourtDetailScreen() {
           </View>
 
           {/* Owner */}
-          <View style={styles.ownerCard}>
+          <TouchableOpacity
+            style={styles.ownerCard}
+            activeOpacity={0.8}
+            disabled={!owner}
+            onPress={() => owner && router.push({ pathname: '/c/[slug]', params: { slug: owner.slug } })}
+          >
             <View style={styles.ownerAvatar}>
               <Text style={styles.ownerAvatarText}>{court.ownerName[0]}</Text>
             </View>
             <View style={styles.ownerInfo}>
               <Text style={styles.ownerLabel}>Administrado por</Text>
-              <Text style={styles.ownerName}>{court.ownerName}</Text>
+              <Text style={styles.ownerName}>{owner?.businessName ?? court.ownerName}</Text>
             </View>
             <ChevronRight size={18} color={Colors.textMuted} />
-          </View>
+          </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {toast && (
+        <View style={styles.toast} pointerEvents="none">
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      )}
 
       {/* Book button */}
       <View style={styles.bookingBar}>
@@ -185,6 +213,17 @@ export default function CourtDetailScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
+  toast: {
+    position: 'absolute',
+    bottom: 110,
+    alignSelf: 'center',
+    backgroundColor: Colors.black,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    zIndex: 100,
+  },
+  toastText: { color: Colors.white, fontFamily: 'Inter_600SemiBold', fontSize: 14 },
   imageContainer: { width: '100%', height: 300, position: 'relative' },
   mainImage: { width: '100%', height: '100%' },
   imageNav: {
@@ -370,7 +409,7 @@ const styles = StyleSheet.create({
     elevation: 8,
     gap: 16,
   },
-  bookingPrice: { flex: 0 },
+  bookingPrice: { flexShrink: 0, minWidth: 70 },
   bookingPriceAmount: { fontSize: 24, fontFamily: 'Inter_700Bold', color: Colors.primary },
   bookingPriceUnit: { fontSize: 12, color: Colors.textSecondary, fontFamily: 'Inter_400Regular' },
   bookBtn: { flex: 1 },

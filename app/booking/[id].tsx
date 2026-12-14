@@ -17,6 +17,8 @@ import { Colors } from '../../constants/colors';
 import { MOCK_COURTS, getTimeSlots, Booking } from '../../data/courts';
 import { Button } from '../../components/ui/Button';
 import { useApp } from '../../context/AppContext';
+import { Input } from '../../components/ui/Input';
+import { getOwnerById } from '../../data/owners';
 
 function addDays(date: Date, days: number): Date {
   const result = new Date(date);
@@ -50,6 +52,10 @@ export default function BookingScreen() {
   const [step, setStep] = useState<'select' | 'confirm' | 'payment' | 'success'>('select');
   const [processing, setProcessing] = useState(false);
   const [bookingId] = useState(() => `b${Date.now()}`);
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [guestError, setGuestError] = useState<string | null>(null);
+  const isGuest = !user;
 
   const slots = useMemo(() =>
     getTimeSlots(id || '', formatDate(selectedDate)),
@@ -59,6 +65,7 @@ export default function BookingScreen() {
   if (!court) return null;
 
   const totalPrice = court.pricePerHour * hours;
+  const owner = getOwnerById(court.ownerId);
 
   const handleBook = async () => {
     if (!selectedTime) {
@@ -69,6 +76,14 @@ export default function BookingScreen() {
   };
 
   const handlePayment = async () => {
+    if (isGuest) {
+      const phoneDigits = guestPhone.replace(/\D/g, '');
+      if (guestName.trim().length < 2 || phoneDigits.length < 8) {
+        setGuestError('Ingresá tu nombre y un WhatsApp válido para que el complejo pueda contactarte.');
+        return;
+      }
+      setGuestError(null);
+    }
     setProcessing(true);
     await new Promise(resolve => setTimeout(resolve, 2000));
 
@@ -81,9 +96,10 @@ export default function BookingScreen() {
       courtName: court.name,
       courtImage: court.images[0],
       sport: court.sport,
-      userId: user?.id || 'user1',
-      userName: user?.name || 'Usuario',
+      userId: user?.id || `guest-${bookingId}`,
+      userName: user?.name || guestName.trim() || 'Invitado',
       userEmail: user?.email || '',
+      userPhone: user?.phone || guestPhone.trim() || undefined,
       date: formatDate(selectedDate),
       startTime: selectedTime!,
       endTime,
@@ -131,14 +147,29 @@ export default function BookingScreen() {
               </View>
             </View>
 
-            <Button
-              title="Ver mis reservas"
-              onPress={() => router.replace('/(user)/reservations')}
-              style={styles.successBtn}
-            />
-            <TouchableOpacity onPress={() => router.replace('/(user)/explore')}>
-              <Text style={styles.successHomeLink}>Volver al inicio</Text>
-            </TouchableOpacity>
+            {isGuest ? (
+              <>
+                <Text style={styles.successSubtitle}>Guardá una captura de esta pantalla. El complejo te contactará por WhatsApp si hace falta.</Text>
+                {owner && (
+                  <Button
+                    title={`Volver a ${owner.businessName}`}
+                    onPress={() => router.replace({ pathname: '/c/[slug]', params: { slug: owner.slug } })}
+                    style={styles.successBtn}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <Button
+                  title="Ver mis reservas"
+                  onPress={() => router.replace('/(user)/reservations')}
+                  style={styles.successBtn}
+                />
+                <TouchableOpacity onPress={() => router.replace('/(user)/explore')}>
+                  <Text style={styles.successHomeLink}>Volver al inicio</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </SafeAreaView>
       </View>
@@ -152,7 +183,7 @@ export default function BookingScreen() {
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            onPress={() => step === 'confirm' ? setStep('select') : router.back()}
+            onPress={() => step === 'confirm' ? setStep('select') : router.canGoBack() ? router.back() : router.replace({ pathname: '/court/[id]', params: { id: court.id } })}
             style={styles.backBtn}
           >
             <ArrowLeft size={22} color={Colors.textPrimary} />
@@ -323,6 +354,29 @@ export default function BookingScreen() {
                   <Text style={styles.totalValue}>${totalPrice}</Text>
                 </View>
               </View>
+
+              {isGuest && (
+                <View style={styles.paymentSection}>
+                  <Text style={styles.sectionTitle}>Tus datos</Text>
+                  <Input
+                    label="Nombre"
+                    placeholder="Ej: Juan Pérez"
+                    value={guestName}
+                    onChangeText={setGuestName}
+                    autoCapitalize="words"
+                  />
+                  <Input
+                    label="WhatsApp"
+                    placeholder="Ej: +54 9 11 1234 5678"
+                    value={guestPhone}
+                    onChangeText={setGuestPhone}
+                    keyboardType="phone-pad"
+                    autoCapitalize="none"
+                    error={guestError ?? undefined}
+                  />
+                  <Text style={styles.confirmLabel}>No necesitás crear cuenta ni descargar nada.</Text>
+                </View>
+              )}
 
               <View style={styles.paymentSection}>
                 <Text style={styles.sectionTitle}>Método de pago</Text>

@@ -36,6 +36,7 @@ export default function RootLayout() {
             <Stack.Screen name="(owner)" />
             <Stack.Screen name="court/[id]" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="booking/[id]" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="c/[slug]" />
           </Stack>
           <StatusBar style="auto" />
         </AppProvider>
