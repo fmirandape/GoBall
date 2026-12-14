@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   SafeAreaView,
   StatusBar,
+  Linking,
 } from 'react-native';
 import { ChevronLeft, ChevronRight, Clock, User, Phone } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
 import { MOCK_BOOKINGS } from '../../data/courts';
+import { useOwnerData } from '../../hooks/useOwnerData';
 
 const DAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const MONTHS = [
@@ -38,6 +40,7 @@ export default function OwnerCalendarScreen() {
   const [currentMonth, setCurrentMonth] = useState(now.getMonth());
   const [selectedDay, setSelectedDay] = useState(now.getDate());
 
+  const { isLive, bookings } = useOwnerData();
   const daysInMonth = getDaysInMonth(currentYear, currentMonth);
   const firstDay = getFirstDayOfMonth(currentYear, currentMonth);
   const today = now.getDate();
@@ -53,14 +56,15 @@ export default function OwnerCalendarScreen() {
 
   // Get bookings for selected day (mock)
   const selectedDate = `${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-${selectedDay.toString().padStart(2, '0')}`;
-  const dayBookings = MOCK_BOOKINGS.filter(b => {
-    // Show some bookings for demo
-    const dayNum = selectedDay % 3;
-    return dayNum !== 2;
-  });
+  const dayBookings = isLive
+    ? bookings.filter(b => b.date === selectedDate && b.status !== 'cancelled').sort((a, b) => a.startTime.localeCompare(b.startTime))
+    : MOCK_BOOKINGS.filter(() => selectedDay % 3 !== 2); // demo
 
   // Days with bookings (for dots)
-  const daysWithBookings = [3, 5, 7, 8, 10, 12, 14, 15, today, today + 1, today + 2, today + 3];
+  const monthPrefix = `${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-`;
+  const daysWithBookings = isLive
+    ? bookings.filter(b => b.date.startsWith(monthPrefix) && b.status !== 'cancelled').map(b => parseInt(b.date.slice(8), 10))
+    : [3, 5, 7, 8, 10, 12, 14, 15, today, today + 1, today + 2, today + 3];
 
   const calendarDays = useMemo(() => {
     const cells: (number | null)[] = [];
@@ -160,7 +164,16 @@ export default function OwnerCalendarScreen() {
                       <Text style={styles.clientName}>{booking.userName}</Text>
                       <View style={styles.dot2} />
                       <Phone size={13} color={Colors.textMuted} />
-                      <Text style={styles.clientEmail}>{booking.userEmail}</Text>
+                      {booking.userPhone ? (
+                        <Text
+                          style={[styles.clientEmail, { color: Colors.primaryDark, textDecorationLine: 'underline' }]}
+                          onPress={() => Linking.openURL(`https://wa.me/${booking.userPhone!.replace(/\D/g, '')}`)}
+                        >
+                          {booking.userPhone}
+                        </Text>
+                      ) : (
+                        <Text style={styles.clientEmail}>{booking.userEmail}</Text>
+                      )}
                     </View>
                     <View style={styles.bookingFooter}>
                       <Text style={styles.sportLabel}>

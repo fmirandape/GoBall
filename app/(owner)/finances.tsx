@@ -13,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { TrendingUp, TrendingDown, DollarSign, ArrowDownLeft } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
 import { MOCK_BOOKINGS } from '../../data/courts';
+import { useOwnerData, incomeByPeriod } from '../../hooks/useOwnerData';
 
 const { width } = Dimensions.get('window');
 
@@ -25,7 +26,7 @@ const INCOME_DATA = {
 };
 
 function SimpleBarChart({ data, maxHeight = 80 }: { data: number[]; maxHeight?: number }) {
-  const max = Math.max(...data);
+  const max = Math.max(...data) || 1;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: maxHeight + 20 }}>
       {data.map((val, i) => (
@@ -52,9 +53,10 @@ const TRANSACTION_LABELS: Record<string, string> = {
 
 export default function OwnerFinancesScreen() {
   const [period, setPeriod] = useState<'Día' | 'Semana' | 'Mes'>('Semana');
-  const periodData = INCOME_DATA[period];
+  const { isLive, bookings } = useOwnerData();
+  const periodData = isLive ? incomeByPeriod(bookings)[period] : INCOME_DATA[period];
 
-  const completedBookings = MOCK_BOOKINGS.filter(b => b.status !== 'cancelled');
+  const completedBookings = (isLive ? bookings : MOCK_BOOKINGS).filter(b => b.status !== 'cancelled');
 
   return (
     <View style={styles.container}>
@@ -88,15 +90,17 @@ export default function OwnerFinancesScreen() {
           >
             <Text style={styles.incomeLabel}>Ingresos · {period}</Text>
             <Text style={styles.incomeTotal}>${periodData.total.toLocaleString()}</Text>
-            <View style={styles.incomeMeta}>
-              <TrendingUp size={14} color={Colors.white} />
-              <Text style={styles.incomeGrowth}>+18% vs período anterior</Text>
-            </View>
+            {!isLive && (
+              <View style={styles.incomeMeta}>
+                <TrendingUp size={14} color={Colors.white} />
+                <Text style={styles.incomeGrowth}>+18% vs período anterior</Text>
+              </View>
+            )}
 
             <View style={styles.chartArea}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 70 }}>
                 {periodData.chart.map((val, i) => {
-                  const max = Math.max(...periodData.chart);
+                  const max = Math.max(...periodData.chart) || 1;
                   return (
                     <View key={i} style={{ flex: 1, justifyContent: 'flex-end', height: '100%' }}>
                       <View
@@ -130,7 +134,7 @@ export default function OwnerFinancesScreen() {
                 <TrendingUp size={18} color="#3B82F6" />
               </View>
               <Text style={styles.summaryValue}>
-                ${Math.round(periodData.total / periodData.bookings)}
+                ${periodData.bookings ? Math.round(periodData.total / periodData.bookings) : 0}
               </Text>
               <Text style={styles.summaryLabel}>Promedio/reserva</Text>
             </View>
@@ -147,11 +151,20 @@ export default function OwnerFinancesScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Por deporte</Text>
             <View style={styles.sectionCard}>
-              {[
-                { sport: 'soccer', label: 'Fútbol', amount: Math.round(periodData.total * 0.45), pct: 45 },
-                { sport: 'padel', label: 'Pádel', amount: Math.round(periodData.total * 0.35), pct: 35 },
-                { sport: 'basketball', label: 'Basketball', amount: Math.round(periodData.total * 0.20), pct: 20 },
-              ].map(item => (
+              {(isLive
+                ? (() => {
+                    const total = completedBookings.reduce((s, b) => s + b.totalPrice, 0) || 1;
+                    return ([['soccer', 'Fútbol'], ['padel', 'Pádel'], ['basketball', 'Basketball']] as const).map(([sport, label]) => {
+                      const amount = completedBookings.filter(b => b.sport === sport).reduce((s, b) => s + b.totalPrice, 0);
+                      return { sport, label, amount, pct: Math.round((amount / total) * 100) };
+                    }).filter(x => x.amount > 0);
+                  })()
+                : [
+                    { sport: 'soccer', label: 'Fútbol', amount: Math.round(periodData.total * 0.45), pct: 45 },
+                    { sport: 'padel', label: 'Pádel', amount: Math.round(periodData.total * 0.35), pct: 35 },
+                    { sport: 'basketball', label: 'Basketball', amount: Math.round(periodData.total * 0.20), pct: 20 },
+                  ]
+              ).map(item => (
                 <View key={item.sport} style={styles.sportRow}>
                   <Text style={styles.sportEmoji}>{TRANSACTION_LABELS[item.sport]}</Text>
                   <View style={styles.sportInfo}>

@@ -18,6 +18,7 @@ import { Colors } from '../../constants/colors';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useApp, UserMode } from '../../context/AppContext';
+import { showAlert } from '../../lib/notify';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -34,15 +35,15 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!email || !password) {
-      Alert.alert('Campos requeridos', 'Por favor completa todos los campos');
+      showAlert('Campos requeridos', 'Por favor completa todos los campos');
       return;
     }
     setLoading(true);
     try {
       await login(email, password, mode || 'user');
       router.replace(isOwner ? '/(owner)/dashboard' : '/(user)/explore');
-    } catch (e) {
-      Alert.alert('Error', 'Credenciales incorrectas. Intenta nuevamente.');
+    } catch (e: any) {
+      showAlert('Error', e?.message || 'Credenciales incorrectas. Intenta nuevamente.');
     } finally {
       setLoading(false);
     }

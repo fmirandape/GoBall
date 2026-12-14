@@ -14,10 +14,10 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowLeft, Star, MapPin, Clock, Heart, Share2, ChevronRight } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
-import { MOCK_COURTS } from '../../data/courts';
+import { useQuery } from '@tanstack/react-query';
+import { fetchCourt, fetchOwnerById } from '../../lib/api';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { getOwnerById } from '../../data/owners';
 import { courtLink, shareLink } from '../../lib/share';
 
 const { width } = Dimensions.get('window');
@@ -40,11 +40,21 @@ export default function CourtDetailScreen() {
   const [liked, setLiked] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const court = MOCK_COURTS.find(c => c.id === id);
-  if (!court) return null;
+  const { data: court, isLoading } = useQuery({ queryKey: ['court', id], queryFn: () => fetchCourt(id!), enabled: !!id });
+  const { data: owner } = useQuery({
+    queryKey: ['ownerById', court?.ownerId],
+    queryFn: () => fetchOwnerById(court!.ownerId),
+    enabled: !!court,
+  });
+  if (!court) {
+    return (
+      <View style={[styles.container, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Text style={styles.sectionTitle}>{isLoading ? 'Cargando…' : 'Cancha no encontrada'}</Text>
+      </View>
+    );
+  }
 
   const sportColor = SPORT_COLORS[court.sport];
-  const owner = getOwnerById(court.ownerId);
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -129,11 +139,13 @@ export default function CourtDetailScreen() {
 
           {/* Rating & location */}
           <View style={styles.metaRow}>
+{court.reviewCount > 0 && (
             <View style={styles.ratingRow}>
               <Star size={16} color={Colors.secondary} fill={Colors.secondary} />
               <Text style={styles.ratingText}>{court.rating}</Text>
               <Text style={styles.reviewCount}>({court.reviewCount} reseñas)</Text>
             </View>
+            )}
             <View style={styles.locationRow}>
               <MapPin size={14} color={Colors.primary} />
               <Text style={styles.locationText}>{court.address}, {court.city}</Text>

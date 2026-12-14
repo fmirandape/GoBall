@@ -5,7 +5,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Share2, MessageCircle, Smartphone } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
 import { CourtCard } from '../../components/cards/CourtCard';
-import { getOwnerBySlug, getCourtsByOwner } from '../../data/owners';
+import { useQuery } from '@tanstack/react-query';
+import { fetchOwnerBySlug, fetchCourtsByOwner } from '../../lib/api';
 import { ownerLink, shareLink } from '../../lib/share';
 
 // Página pública de reservas de un dueño: /c/<slug>
@@ -13,8 +14,21 @@ import { ownerLink, shareLink } from '../../lib/share';
 export default function OwnerBookingPage() {
   const router = useRouter();
   const { slug } = useLocalSearchParams<{ slug: string }>();
-  const owner = getOwnerBySlug(slug);
   const [toast, setToast] = useState<string | null>(null);
+  const { data: owner, isLoading } = useQuery({ queryKey: ['owner', slug], queryFn: () => fetchOwnerBySlug(slug!), enabled: !!slug });
+  const { data: allCourts = [] } = useQuery({
+    queryKey: ['courts', owner?.id],
+    queryFn: () => fetchCourtsByOwner(owner!.id),
+    enabled: !!owner,
+  });
+
+  if (isLoading) {
+    return (
+      <View style={styles.notFound}>
+        <Text style={styles.notFoundText}>Cargando…</Text>
+      </View>
+    );
+  }
 
   if (!owner) {
     return (
@@ -26,7 +40,7 @@ export default function OwnerBookingPage() {
     );
   }
 
-  const courts = getCourtsByOwner(owner.id).filter(c => c.available);
+  const courts = allCourts.filter(c => c.available);
 
   const onShare = async () => {
     const res = await shareLink(ownerLink(owner.slug), owner.businessName, `Reservá tu cancha en ${owner.businessName}:`);

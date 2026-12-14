@@ -13,10 +13,9 @@ import {
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { TrendingUp, Calendar, DollarSign, Users, Bell, ChevronRight, Clock, Link2, Copy, Share2, MessageCircle } from 'lucide-react-native';
-import { getOwnerById } from '../../data/owners';
+import { useOwnerData, lastSevenDays, localDateKey } from '../../hooks/useOwnerData';
 import { copyLink, ownerLink, shareLink, whatsappLink } from '../../lib/share';
 import { Colors } from '../../constants/colors';
-import { MOCK_BOOKINGS, MOCK_COURTS } from '../../data/courts';
 import { useApp } from '../../context/AppContext';
 
 const { width } = Dimensions.get('window');
@@ -32,7 +31,7 @@ const WEEKLY_DATA = [
 ];
 
 function MiniChart({ data }: { data: typeof WEEKLY_DATA }) {
-  const max = Math.max(...data.map(d => d.amount));
+  const max = Math.max(...data.map(d => d.amount)) || 1;
   const chartHeight = 60;
 
   return (
@@ -44,7 +43,7 @@ function MiniChart({ data }: { data: typeof WEEKLY_DATA }) {
               style={[
                 chartStyles.bar,
                 { height: (item.amount / max) * chartHeight },
-                i === 5 && chartStyles.barHighlight,
+                i === data.length - 1 && chartStyles.barHighlight,
               ]}
             />
           </View>
@@ -70,17 +69,20 @@ const chartStyles = StyleSheet.create({
 
 export default function OwnerDashboard() {
   const router = useRouter();
-  const { user, bookings } = useApp();
+  const { user } = useApp();
 
-  const ownerId = user?.mode === 'owner' ? user.id : 'owner1';
-  const owner = getOwnerById(ownerId);
-  const ownerCourts = MOCK_COURTS.filter(c => c.ownerId === ownerId);
-  const ownerCourtIds = new Set(ownerCourts.map(c => c.id));
-  // Reservas del contexto (incluye las hechas desde el enlace público en este navegador)
-  const linkBookings = bookings.filter(b => ownerCourtIds.has(b.courtId) && !MOCK_BOOKINGS.some(m => m.id === b.id));
-  const recentBookings = [...linkBookings, ...MOCK_BOOKINGS].slice(0, 3);
-  const ownerBookings = [...linkBookings, ...MOCK_BOOKINGS].filter(b => b.status === 'confirmed');
+  const { isLive, owner, courts: ownerCourts, bookings: allBookings } = useOwnerData();
+  const today = localDateKey();
+  const todays = allBookings.filter(b => b.date === today && b.status !== 'cancelled').sort((a, b) => a.startTime.localeCompare(b.startTime));
+  // En modo demo se muestran las reservas de ejemplo; con Supabase, las reales de hoy.
+  const recentBookings = isLive ? todays.slice(0, 5) : allBookings.slice(0, 3);
+  const ownerBookings = isLive ? todays : allBookings.filter(b => b.status === 'confirmed');
   const todayIncome = ownerBookings.reduce((sum, b) => sum + b.totalPrice, 0);
+  const weekly = isLive ? lastSevenDays(allBookings) : WEEKLY_DATA;
+  const bookedHoursToday = todays.reduce((s, b) => s + b.hours, 0);
+  const openHoursToday = ownerCourts.filter(c => c.available)
+    .reduce((s, c) => s + Math.max(0, parseInt(c.closeTime, 10) - parseInt(c.openTime, 10)), 0);
+  const occupancy = isLive ? (openHoursToday ? Math.round((bookedHoursToday / openHoursToday) * 100) : 0) : 89;
   const link = owner ? ownerLink(owner.slug) : '';
   const [linkMsg, setLinkMsg] = useState<string | null>(null);
   const flash = (msg: string) => { setLinkMsg(msg); setTimeout(() => setLinkMsg(null), 2000); };
@@ -90,7 +92,7 @@ export default function OwnerDashboard() {
     if (res === 'copied') flash('¡Copiado!');
   };
   const onWhatsapp = () => Linking.openURL(whatsappLink(`Reservá tu cancha en ${owner?.businessName ?? 'nuestro complejo'}: ${link}`));
-  const weeklyTotal = WEEKLY_DATA.reduce((sum, d) => sum + d.amount, 0);
+  const weeklyTotal = weekly.reduce((sum, d) => sum + d.amount, 0);
 
   return (
     <View style={styles.container}>
@@ -107,7 +109,7 @@ export default function OwnerDashboard() {
             <View style={styles.headerTop}>
               <View>
                 <Text style={styles.greeting}>Panel de Control</Text>
-                <Text style={styles.ownerName}>{user?.name || 'Carlos Mendez'} 👋</Text>
+                <Text style={styles.ownerName}>{owner?.businessName || user?.name || 'Carlos Mendez'} 👋</Text>
               </View>
               <TouchableOpacity style={styles.notifBtn}>
                 <Bell size={22} color={Colors.white} />
@@ -122,12 +124,14 @@ export default function OwnerDashboard() {
                   <Text style={styles.chartLabel}>Ingresos esta semana</Text>
                   <Text style={styles.chartTotal}>${weeklyTotal.toLocaleString()}</Text>
                 </View>
-                <View style={styles.trendBadge}>
-                  <TrendingUp size={14} color={Colors.primary} />
-                  <Text style={styles.trendText}>+23%</Text>
-                </View>
+                {!isLive && (
+                  <View style={styles.trendBadge}>
+                    <TrendingUp size={14} color={Colors.primary} />
+                    <Text style={styles.trendText}>+23%</Text>
+                  </View>
+                )}
               </View>
-              <MiniChart data={WEEKLY_DATA} />
+              <MiniChart data={weekly} />
             </View>
           </SafeAreaView>
         </LinearGradient>
@@ -152,7 +156,7 @@ export default function OwnerDashboard() {
             <View style={[styles.statIconBg, styles.statIconPurple]}>
               <Users size={20} color='#8B5CF6' />
             </View>
-            <Text style={styles.statValue}>89%</Text>
+            <Text style={styles.statValue}>{occupancy}%</Text>
             <Text style={styles.statLabel}>Ocupación</Text>
           </View>
           <View style={[styles.statCard, styles.statCardOrange]}>
@@ -206,6 +210,9 @@ export default function OwnerDashboard() {
             </TouchableOpacity>
           </View>
 
+          {recentBookings.length === 0 && (
+            <Text style={styles.linkHint}>Todavía no hay reservas para hoy. Compartí tu enlace para recibir las primeras.</Text>
+          )}
           {recentBookings.map((booking, i) => (
             <TouchableOpacity key={booking.id} style={styles.bookingItem} activeOpacity={0.8}>
               <View style={styles.bookingTime}>

@@ -1,7 +1,16 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { supabase, isLive } from '../lib/supabase';
+import { fetchOwnerById } from '../lib/api';
 import { Booking, MOCK_BOOKINGS } from '../data/courts';
 
 export type UserMode = 'user' | 'owner';
+
+export interface OwnerSignup {
+  businessName: string;
+  slug: string;
+  city?: string;
+  whatsapp?: string;
+}
 
 export interface User {
   id: string;
@@ -16,10 +25,12 @@ interface AppContextType {
   user: User | null;
   bookings: Booking[];
   isAuthenticated: boolean;
+  isLive: boolean;
+  authReady: boolean;
   login: (email: string, password: string, mode: UserMode) => Promise<void>;
   loginWithGoogle: (mode: UserMode) => Promise<void>;
   loginWithApple: (mode: UserMode) => Promise<void>;
-  register: (name: string, email: string, password: string, mode: UserMode) => Promise<void>;
+  register: (name: string, email: string, password: string, mode: UserMode, owner?: OwnerSignup) => Promise<'ok' | 'confirm_email'>;
   logout: () => void;
   addBooking: (booking: Booking) => void;
   cancelBooking: (bookingId: string) => void;
@@ -30,8 +41,40 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [bookings, setBookings] = useState<Booking[]>(MOCK_BOOKINGS);
+  const [authReady, setAuthReady] = useState(!isLive);
 
-  const login = useCallback(async (email: string, _password: string, mode: UserMode) => {
+  // Con Supabase: restaura la sesión del dueño y escucha cambios de login.
+  const loadOwner = useCallback(async (session: any) => {
+    if (!session?.user) {
+      setUser(prev => (prev?.mode === 'owner' ? null : prev));
+      return;
+    }
+    const owner = await fetchOwnerById(session.user.id).catch(() => null);
+    setUser({
+      id: session.user.id,
+      name: owner?.ownerName || session.user.user_metadata?.owner_name || owner?.businessName || 'Dueño',
+      email: session.user.email ?? '',
+      mode: 'owner',
+      phone: owner?.whatsapp,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => loadOwner(data.session)).finally(() => setAuthReady(true));
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setTimeout(() => loadOwner(session), 0);
+    });
+    return () => data.subscription.unsubscribe();
+  }, [loadOwner]);
+
+  const login = useCallback(async (email: string, password: string, mode: UserMode) => {
+    if (supabase && mode === 'owner') {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Email o contraseña incorrectos' : error.message);
+      await loadOwner(data.session);
+      return;
+    }
     await new Promise(resolve => setTimeout(resolve, 1000));
     if (mode === 'owner') {
       setUser({
@@ -50,7 +93,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         phone: '+54 11 9876-5432',
       });
     }
-  }, []);
+  }, [loadOwner]);
 
   const loginWithGoogle = useCallback(async (mode: UserMode) => {
     await new Promise(resolve => setTimeout(resolve, 800));
@@ -62,17 +105,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await login('apple@user.com', '', mode);
   }, [login]);
 
-  const register = useCallback(async (name: string, email: string, _password: string, mode: UserMode) => {
+  const register = useCallback(async (name: string, email: string, password: string, mode: UserMode, owner?: OwnerSignup): Promise<'ok' | 'confirm_email'> => {
+    if (supabase && mode === 'owner') {
+      if (!owner) throw new Error('Faltan los datos del complejo');
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: {
+            owner_name: name,
+            business_name: owner.businessName,
+            slug: owner.slug,
+            city: owner.city ?? '',
+            whatsapp: owner.whatsapp ?? '',
+          },
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (!data.session) return 'confirm_email';
+      await loadOwner(data.session);
+      return 'ok';
+    }
     await new Promise(resolve => setTimeout(resolve, 1000));
     setUser({
-      id: 'user_new',
+      id: mode === 'owner' ? 'owner1' : 'user_new',
       name,
       email,
       mode,
     });
-  }, []);
+    return 'ok';
+  }, [loadOwner]);
 
   const logout = useCallback(() => {
+    supabase?.auth.signOut();
     setUser(null);
   }, []);
 
@@ -92,6 +157,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user,
         bookings,
         isAuthenticated: !!user,
+        isLive,
+        authReady,
         login,
         loginWithGoogle,
         loginWithApple,

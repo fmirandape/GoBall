@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   View,
   Text,
@@ -14,11 +15,12 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowLeft, Calendar, Clock, CreditCard, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
-import { MOCK_COURTS, getTimeSlots, Booking } from '../../data/courts';
+import { Booking } from '../../data/courts';
+import { fetchCourt, fetchOwnerById, fetchTakenHours, createGuestBooking, OPEN_HOURS } from '../../lib/api';
+import { showAlert } from '../../lib/notify';
 import { Button } from '../../components/ui/Button';
 import { useApp } from '../../context/AppContext';
 import { Input } from '../../components/ui/Input';
-import { getOwnerById } from '../../data/owners';
 
 function addDays(date: Date, days: number): Date {
   const result = new Date(date);
@@ -26,8 +28,11 @@ function addDays(date: Date, days: number): Date {
   return result;
 }
 
+// Fecha local (no UTC) en formato YYYY-MM-DD
 function formatDate(date: Date): string {
-  return date.toISOString().split('T')[0];
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${m}-${d}`;
 }
 
 function formatDisplayDate(date: Date): string {
@@ -39,9 +44,10 @@ function formatDisplayDate(date: Date): string {
 export default function BookingScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { addBooking, user } = useApp();
+  const { addBooking, user, isLive } = useApp();
+  const queryClient = useQueryClient();
 
-  const court = MOCK_COURTS.find(c => c.id === id);
+  const { data: court, isLoading } = useQuery({ queryKey: ['court', id], queryFn: () => fetchCourt(id!), enabled: !!id });
 
   const today = new Date();
   const dates = Array.from({ length: 14 }, (_, i) => addDays(today, i));
@@ -51,25 +57,58 @@ export default function BookingScreen() {
   const [hours, setHours] = useState(1);
   const [step, setStep] = useState<'select' | 'confirm' | 'payment' | 'success'>('select');
   const [processing, setProcessing] = useState(false);
-  const [bookingId] = useState(() => `b${Date.now()}`);
+  const [bookingId, setBookingId] = useState(() => `b${Date.now()}`);
+  const [bookingCode, setBookingCode] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [guestError, setGuestError] = useState<string | null>(null);
-  const isGuest = !user;
+  const isGuest = !user || user.mode !== 'user';
 
-  const slots = useMemo(() =>
-    getTimeSlots(id || '', formatDate(selectedDate)),
-    [id, selectedDate]
-  );
+  const dateKey = formatDate(selectedDate);
+  const { data: takenHours = [] } = useQuery({
+    queryKey: ['taken', id, dateKey],
+    queryFn: () => fetchTakenHours(id!, dateKey),
+    enabled: !!id,
+  });
 
-  if (!court) return null;
+  const slots = useMemo(() => {
+    if (!court) return [];
+    const open = parseInt(court.openTime, 10);
+    const close = parseInt(court.closeTime, 10);
+    const isToday = dateKey === formatDate(new Date());
+    const nowHour = new Date().getHours();
+    return OPEN_HOURS
+      .filter(t => parseInt(t, 10) >= open && parseInt(t, 10) < close)
+      .map(time => ({
+        time,
+        available: !takenHours.includes(time) && !(isToday && parseInt(time, 10) <= nowHour),
+      }));
+  }, [court, takenHours, dateKey]);
+
+  if (!court) {
+    return (
+      <View style={[styles.container, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Text style={styles.sectionTitle}>{isLoading ? 'Cargando…' : 'Cancha no encontrada'}</Text>
+      </View>
+    );
+  }
+
+  // ¿Están libres todas las horas desde el inicio elegido?
+  const rangeFree = (start: string, h: number) => {
+    const s0 = parseInt(start, 10);
+    return Array.from({ length: h }, (_, i) => `${String(s0 + i).padStart(2, '0')}:00`)
+      .every(t => slots.some(sl => sl.time === t && sl.available));
+  };
 
   const totalPrice = court.pricePerHour * hours;
-  const owner = getOwnerById(court.ownerId);
 
   const handleBook = async () => {
     if (!selectedTime) {
-      Alert.alert('Selecciona un horario', 'Por favor elige un horario disponible');
+      showAlert('Seleccioná un horario', 'Por favor elegí un horario disponible');
+      return;
+    }
+    if (!rangeFree(selectedTime, hours)) {
+      showAlert('Horario no disponible', `No hay ${hours} horas seguidas libres desde las ${selectedTime}. Probá con menos horas u otro horario.`);
       return;
     }
     setStep('confirm');
@@ -85,35 +124,38 @@ export default function BookingScreen() {
       setGuestError(null);
     }
     setProcessing(true);
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
     const endHour = parseInt(selectedTime!.split(':')[0]) + hours;
     const endTime = `${endHour.toString().padStart(2, '0')}:00`;
-
-    const booking: Booking = {
-      id: bookingId,
-      courtId: court.id,
-      courtName: court.name,
-      courtImage: court.images[0],
-      sport: court.sport,
-      userId: user?.id || `guest-${bookingId}`,
-      userName: user?.name || guestName.trim() || 'Invitado',
-      userEmail: user?.email || '',
-      userPhone: user?.phone || guestPhone.trim() || undefined,
-      date: formatDate(selectedDate),
-      startTime: selectedTime!,
-      endTime,
-      hours,
-      totalPrice,
-      status: 'confirmed',
-      paymentId: `MP-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      qrCode: `CANCHA-${bookingId}-${formatDate(selectedDate)}-${selectedTime}`,
-    };
-
-    addBooking(booking);
-    setProcessing(false);
-    setStep('success');
+    const name = isGuest ? guestName.trim() : user!.name;
+    const phone = isGuest ? guestPhone.trim() : (user!.phone ?? '');
+    try {
+      const res = await createGuestBooking({
+        court, date: dateKey, startTime: selectedTime!, hours, guestName: name, guestPhone: phone || '00000000',
+      });
+      setBookingId(res.id);
+      setBookingCode(res.code);
+      if (!isGuest) {
+        const booking: Booking = {
+          id: res.id, courtId: court.id, courtName: court.name, courtImage: court.images[0], sport: court.sport,
+          userId: user!.id, userName: name, userEmail: user!.email, userPhone: phone,
+          date: dateKey, startTime: selectedTime!, endTime, hours, totalPrice: res.totalPrice,
+          status: 'confirmed', paymentId: '', createdAt: new Date().toISOString(), qrCode: res.code,
+        };
+        addBooking(booking);
+      }
+      queryClient.invalidateQueries({ queryKey: ['taken', id] });
+      queryClient.invalidateQueries({ queryKey: ['ownerBookings'] });
+      setStep('success');
+    } catch (e: any) {
+      showAlert('No se pudo reservar', e?.message || 'Intentá de nuevo en unos segundos.');
+      if (String(e?.message).includes('ya fue reservado')) {
+        queryClient.invalidateQueries({ queryKey: ['taken', id] });
+        setStep('select');
+        setSelectedTime(null);
+      }
+    } finally {
+      setProcessing(false);
+    }
   };
 
   if (step === 'success') {
@@ -126,7 +168,7 @@ export default function BookingScreen() {
               <CheckCircle2 size={64} color={Colors.white} />
             </View>
             <Text style={styles.successTitle}>¡Reserva confirmada!</Text>
-            <Text style={styles.successSubtitle}>Tu cancha está reservada. Muestra el QR al llegar.</Text>
+            <Text style={styles.successSubtitle}>Tu cancha está reservada. Mostrá el código al llegar.</Text>
 
             <View style={styles.successCard}>
               <Text style={styles.successCourtName}>{court.name}</Text>
@@ -139,24 +181,18 @@ export default function BookingScreen() {
                 <Text style={styles.successValue}>{selectedTime} – {(parseInt(selectedTime!.split(':')[0]) + hours).toString().padStart(2, '0')}:00</Text>
               </View>
               <View style={styles.successRow}>
-                <Text style={styles.successLabel}>Total pagado</Text>
+                <Text style={styles.successLabel}>{isLive ? 'Total (pagás en el complejo)' : 'Total pagado'}</Text>
                 <Text style={[styles.successValue, styles.successPrice]}>${totalPrice}</Text>
               </View>
               <View style={styles.qrContainer}>
-                <Text style={styles.qrCode}>📱 QR: CANCHA-{bookingId.slice(-6).toUpperCase()}</Text>
+                <Text style={styles.qrCode}>Código de reserva: {bookingCode || bookingId.slice(-6).toUpperCase()}</Text>
               </View>
             </View>
 
             {isGuest ? (
               <>
                 <Text style={styles.successSubtitle}>Guardá una captura de esta pantalla. El complejo te contactará por WhatsApp si hace falta.</Text>
-                {owner && (
-                  <Button
-                    title={`Volver a ${owner.businessName}`}
-                    onPress={() => router.replace({ pathname: '/c/[slug]', params: { slug: owner.slug } })}
-                    style={styles.successBtn}
-                  />
-                )}
+                <BackToOwner ownerId={court.ownerId} style={styles.successBtn} />
               </>
             ) : (
               <>
@@ -385,8 +421,8 @@ export default function BookingScreen() {
                     <Text style={styles.mpLogoText}>MP</Text>
                   </View>
                   <View style={styles.mpInfo}>
-                    <Text style={styles.mpTitle}>MercadoPago</Text>
-                    <Text style={styles.mpSubtitle}>Pago seguro y protegido</Text>
+                    <Text style={styles.mpTitle}>{isLive ? 'Pago en el complejo' : 'MercadoPago'}</Text>
+                    <Text style={styles.mpSubtitle}>{isLive ? 'Abonás al llegar a la cancha' : 'Pago seguro y protegido'}</Text>
                   </View>
                   <View style={styles.mpCheck}>
                     <Text style={styles.mpCheckText}>✓</Text>
@@ -415,11 +451,11 @@ export default function BookingScreen() {
           ) : (
             <View style={styles.bottomContent}>
               <View>
-                <Text style={styles.totalSmall}>Total a pagar</Text>
+                <Text style={styles.totalSmall}>{isLive ? 'Total (en el complejo)' : 'Total a pagar'}</Text>
                 <Text style={styles.totalBig}>${totalPrice}</Text>
               </View>
               <Button
-                title="Pagar con MercadoPago"
+                title={isLive ? 'Confirmar reserva' : 'Pagar con MercadoPago'}
                 onPress={handlePayment}
                 loading={processing}
                 style={styles.bottomBtn}
@@ -716,3 +752,16 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
   },
 });
+
+function BackToOwner({ ownerId, style }: { ownerId: string; style: any }) {
+  const router = useRouter();
+  const { data: owner } = useQuery({ queryKey: ['ownerById', ownerId], queryFn: () => fetchOwnerById(ownerId) });
+  if (!owner) return null;
+  return (
+    <Button
+      title={`Volver a ${owner.businessName}`}
+      onPress={() => router.replace({ pathname: '/c/[slug]', params: { slug: owner.slug } })}
+      style={style}
+    />
+  );
+}

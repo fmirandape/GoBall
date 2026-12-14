@@ -1,4 +1,5 @@
-import { Tabs } from 'expo-router';
+import { Tabs, Redirect } from 'expo-router';
+import { useApp } from '../../context/AppContext';
 import { View, Text, StyleSheet } from 'react-native';
 import { LayoutDashboard, MapPin, CalendarDays, DollarSign, User } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
@@ -15,6 +16,12 @@ function TabIcon({ icon, label, focused }: { icon: React.ReactNode; label: strin
 const OWNER_COLOR = '#8B5CF6';
 
 export default function OwnerLayout() {
+  const { user, isLive, authReady } = useApp();
+  // Con Supabase, el panel exige sesión de dueño.
+  if (isLive && !authReady) return null;
+  if (isLive && user?.mode !== 'owner') {
+    return <Redirect href={{ pathname: '/(auth)/login', params: { mode: 'owner' } }} />;
+  }
   return (
     <Tabs
       screenOptions={{

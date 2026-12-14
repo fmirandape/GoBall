@@ -18,6 +18,8 @@ import { Colors } from '../../constants/colors';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useApp, UserMode } from '../../context/AppContext';
+import { showAlert } from '../../lib/notify';
+import { isSlugTaken, slugify } from '../../lib/api';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -30,29 +32,58 @@ export default function RegisterScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [businessName, setBusinessName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [city, setCity] = useState('');
 
   const isOwner = mode === 'owner';
   const accentColor = isOwner ? '#8B5CF6' : Colors.primary;
 
   const handleRegister = async () => {
     if (!name || !email || !password) {
-      Alert.alert('Campos requeridos', 'Por favor completa nombre, email y contraseña');
+      showAlert('Campos requeridos', 'Por favor completa nombre, email y contraseña');
       return;
     }
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Las contraseñas no coinciden');
+      showAlert('Error', 'Las contraseñas no coinciden');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Error', 'La contraseña debe tener al menos 6 caracteres');
+      showAlert('Error', 'La contraseña debe tener al menos 6 caracteres');
       return;
+    }
+    const finalSlug = slugify(slug || businessName);
+    if (isOwner) {
+      if (!businessName.trim() || finalSlug.length < 3) {
+        showAlert('Datos del complejo', 'Ingresá el nombre de tu complejo para crear tu enlace de reservas.');
+        return;
+      }
+      if (phone.replace(/\D/g, '').length < 8) {
+        showAlert('WhatsApp requerido', 'Tus clientes te van a contactar por WhatsApp. Ingresá un número válido.');
+        return;
+      }
     }
     setLoading(true);
     try {
-      await register(name, email, password, mode || 'user');
+      if (isOwner && (await isSlugTaken(finalSlug))) {
+        showAlert('Enlace no disponible', `Ya existe un complejo con el enlace /c/${finalSlug}. Probá con otro.`);
+        return;
+      }
+      const result = await register(name, email, password, mode || 'user', isOwner ? {
+        businessName: businessName.trim(),
+        slug: finalSlug,
+        city: city.trim(),
+        whatsapp: phone.replace(/\D/g, ''),
+      } : undefined);
+      if (result === 'confirm_email') {
+        showAlert('Revisá tu email', 'Te enviamos un enlace para confirmar tu cuenta. Después iniciá sesión.');
+        router.replace({ pathname: '/(auth)/login', params: { mode } });
+        return;
+      }
       router.replace(isOwner ? '/(owner)/dashboard' : '/(user)/explore');
-    } catch (e) {
-      Alert.alert('Error', 'No se pudo crear la cuenta. Intenta nuevamente.');
+    } catch (e: any) {
+      showAlert('Error', e?.message || 'No se pudo crear la cuenta. Intenta nuevamente.');
     } finally {
       setLoading(false);
     }
@@ -103,8 +134,34 @@ export default function RegisterScreen() {
                 autoCapitalize="none"
                 leftIcon={<Mail size={18} color={Colors.textMuted} />}
               />
+              {isOwner && (
+                <>
+                  <Input
+                    label="Nombre del complejo"
+                    placeholder="Ej: Complejo Los Pinos"
+                    value={businessName}
+                    onChangeText={t => { setBusinessName(t); if (!slugEdited) setSlug(slugify(t)); }}
+                    autoCapitalize="words"
+                  />
+                  <Input
+                    label="Tu enlace de reservas"
+                    placeholder="complejo-los-pinos"
+                    value={slug}
+                    onChangeText={t => { setSlugEdited(true); setSlug(t.toLowerCase().replace(/[^a-z0-9-]/g, '')); }}
+                    autoCapitalize="none"
+                  />
+                  <Text style={styles.terms}>Tus clientes reservarán en …/c/{slugify(slug || businessName) || 'tu-complejo'}</Text>
+                  <Input
+                    label="Ciudad"
+                    placeholder="Ej: Lima"
+                    value={city}
+                    onChangeText={setCity}
+                    autoCapitalize="words"
+                  />
+                </>
+              )}
               <Input
-                label="Teléfono (opcional)"
+                label={isOwner ? 'WhatsApp del complejo' : 'Teléfono (opcional)'}
                 placeholder="+54 11 1234-5678"
                 value={phone}
                 onChangeText={setPhone}

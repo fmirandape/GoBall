@@ -41,10 +41,12 @@ export function CourtCard({ court, onPress, horizontal = false, distance }: Cour
         <View style={styles.horizontalContent}>
           <View style={styles.horizontalHeader}>
             <Text style={styles.name} numberOfLines={1}>{court.name}</Text>
+{court.reviewCount > 0 && (
             <View style={styles.ratingRow}>
               <Star size={12} color={Colors.secondary} fill={Colors.secondary} />
               <Text style={styles.rating}>{court.rating}</Text>
             </View>
+            )}
           </View>
           <View style={styles.infoRow}>
             <MapPin size={11} color={Colors.textMuted} />
@@ -84,11 +86,13 @@ export function CourtCard({ court, onPress, horizontal = false, distance }: Cour
           )}
         </View>
         <View style={styles.imageBottomRow}>
+{court.reviewCount > 0 && (
           <View style={styles.ratingPill}>
             <Star size={12} color={Colors.secondary} fill={Colors.secondary} />
             <Text style={styles.ratingText}>{court.rating}</Text>
             <Text style={styles.reviewCount}>({court.reviewCount})</Text>
           </View>
+          )}
         </View>
       </View>
       <View style={styles.content}>

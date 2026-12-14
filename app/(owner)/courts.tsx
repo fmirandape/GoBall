@@ -14,7 +14,11 @@ import {
 } from 'react-native';
 import { Plus, Edit3, Star, MapPin, DollarSign, X } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
-import { MOCK_COURTS } from '../../data/courts';
+import { useQueryClient } from '@tanstack/react-query';
+import { Court } from '../../data/courts';
+import { useOwnerData } from '../../hooks/useOwnerData';
+import { createCourt, setCourtAvailable } from '../../lib/api';
+import { showAlert } from '../../lib/notify';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 
@@ -30,23 +34,45 @@ const SPORT_LABELS: Record<string, string> = {
 };
 
 export default function OwnerCourtsScreen() {
-  const ownerCourts = MOCK_COURTS.filter(c => c.ownerId === 'owner1');
-  const [courts, setCourts] = useState(ownerCourts.map(c => ({ ...c })));
+  const { ownerId, owner, courts } = useOwnerData();
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['courts', ownerId] });
   const [showAddModal, setShowAddModal] = useState(false);
+  const [newCourtSport, setNewCourtSport] = useState<Court['sport']>('soccer');
+  const [saving, setSaving] = useState(false);
   const [newCourtName, setNewCourtName] = useState('');
   const [newCourtAddress, setNewCourtAddress] = useState('');
   const [newCourtPrice, setNewCourtPrice] = useState('');
 
-  const toggleCourt = (id: string) => {
-    setCourts(prev => prev.map(c => c.id === id ? { ...c, available: !c.available } : c));
+  const toggleCourt = async (court: Court) => {
+    try {
+      await setCourtAvailable(court.id, !court.available);
+      refresh();
+    } catch (e: any) {
+      showAlert('Error', e?.message || 'No se pudo actualizar la cancha');
+    }
   };
 
-  const handleAddCourt = () => {
-    if (!newCourtName || !newCourtAddress || !newCourtPrice) {
-      Alert.alert('Campos requeridos', 'Por favor completa todos los campos');
+  const handleAddCourt = async () => {
+    const price = Number(newCourtPrice.replace(',', '.'));
+    if (!newCourtName || !newCourtAddress || !newCourtPrice || !(price >= 0)) {
+      showAlert('Campos requeridos', 'Completá nombre, dirección y un precio válido');
       return;
     }
-    Alert.alert('Cancha agregada', `${newCourtName} fue agregada exitosamente (demo)`);
+    if (!ownerId) return;
+    setSaving(true);
+    try {
+      await createCourt({
+        ownerId, name: newCourtName.trim(), sport: newCourtSport, address: newCourtAddress.trim(),
+        city: owner?.city, pricePerHour: price,
+      });
+      refresh();
+    } catch (e: any) {
+      showAlert('Error', e?.message || 'No se pudo agregar la cancha');
+      return;
+    } finally {
+      setSaving(false);
+    }
     setShowAddModal(false);
     setNewCourtName('');
     setNewCourtAddress('');
@@ -68,6 +94,9 @@ export default function OwnerCourtsScreen() {
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          {courts.length === 0 && (
+            <Text style={styles.headerSubtitle}>Todavía no cargaste canchas. Tocá el botón + para agregar la primera; aparecerá en tu enlace de reservas.</Text>
+          )}
           {courts.map(court => (
             <View key={court.id} style={styles.courtCard}>
               <View style={styles.cardHeader}>
@@ -84,7 +113,7 @@ export default function OwnerCourtsScreen() {
                   <Text style={styles.courtName}>{court.name}</Text>
                   <Switch
                     value={court.available}
-                    onValueChange={() => toggleCourt(court.id)}
+                    onValueChange={() => toggleCourt(court)}
                     trackColor={{ false: Colors.border, true: Colors.primaryLight }}
                     thumbColor={court.available ? Colors.primary : Colors.textMuted}
                   />
@@ -98,11 +127,13 @@ export default function OwnerCourtsScreen() {
                 </View>
 
                 <View style={styles.statsRow}>
+{court.reviewCount > 0 && (
                   <View style={styles.statItem}>
                     <Star size={14} color={Colors.secondary} fill={Colors.secondary} />
                     <Text style={styles.statValue}>{court.rating}</Text>
                     <Text style={styles.statSub}>({court.reviewCount})</Text>
                   </View>
+                  )}
                   <View style={styles.statItem}>
                     <DollarSign size={14} color={Colors.primary} />
                     <Text style={styles.statValue}>${court.pricePerHour}/h</Text>
@@ -140,6 +171,22 @@ export default function OwnerCourtsScreen() {
               </TouchableOpacity>
             </View>
 
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+              {(['soccer', 'padel', 'basketball'] as const).map(sp => (
+                <TouchableOpacity
+                  key={sp}
+                  onPress={() => setNewCourtSport(sp)}
+                  style={{
+                    flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center',
+                    borderWidth: 1.5,
+                    borderColor: newCourtSport === sp ? SPORT_COLORS[sp] : Colors.border,
+                    backgroundColor: newCourtSport === sp ? `${SPORT_COLORS[sp]}15` : Colors.white,
+                  }}
+                >
+                  <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: Colors.textPrimary }}>{SPORT_LABELS[sp]}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <Input
               label="Nombre de la cancha"
               placeholder="Ej: Cancha Norte FC"
@@ -160,7 +207,7 @@ export default function OwnerCourtsScreen() {
               keyboardType="numeric"
             />
 
-            <Button title="Agregar cancha" onPress={handleAddCourt} style={styles.modalBtn} />
+            <Button title="Agregar cancha" onPress={handleAddCourt} loading={saving} style={styles.modalBtn} />
           </View>
         </View>
       </Modal>

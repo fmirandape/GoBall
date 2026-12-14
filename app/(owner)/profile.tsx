@@ -8,6 +8,7 @@ import {
   SafeAreaView,
   StatusBar,
   Alert,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react-native';
 import { Colors } from '../../constants/colors';
 import { useApp } from '../../context/AppContext';
-import { MOCK_COURTS } from '../../data/courts';
+import { useOwnerData } from '../../hooks/useOwnerData';
 
 function MenuItem({ icon, label, subtitle, onPress, danger = false }: {
   icon: React.ReactNode; label: string; subtitle?: string; onPress: () => void; danger?: boolean;
@@ -37,12 +38,16 @@ function MenuItem({ icon, label, subtitle, onPress, danger = false }: {
 export default function OwnerProfileScreen() {
   const router = useRouter();
   const { user, logout } = useApp();
-  const ownerCourts = MOCK_COURTS.filter(c => c.ownerId === 'owner1');
+  const { courts: ownerCourts } = useOwnerData();
 
-  const avgRating = ownerCourts.reduce((s, c) => s + c.rating, 0) / ownerCourts.length;
+  const avgRating = ownerCourts.reduce((s, c) => s + c.rating, 0) / (ownerCourts.length || 1);
   const totalReviews = ownerCourts.reduce((s, c) => s + c.reviewCount, 0);
 
   const handleLogout = () => {
+    if (Platform.OS === 'web') {
+      if (window.confirm('¿Seguro que querés salir?')) { logout(); router.replace('/(auth)/welcome'); }
+      return;
+    }
     Alert.alert('Cerrar sesión', '¿Seguro que quieres salir?', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Salir', style: 'destructive', onPress: () => { logout(); router.replace('/(auth)/welcome'); } },
